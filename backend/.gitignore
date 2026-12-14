@@ -1,0 +1,50 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build & packaging outputs
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Test, lint & type-check caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Logs, OS & editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+.env.*
+!.env.example
+
+# Test, lint & type-check caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Logs, OS & editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

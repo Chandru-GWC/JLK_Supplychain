@@ -1,0 +1,33 @@
+# Git & Docker metadata
+.git/
+**/.git/
+**/.gitignore
+**/.dockerignore
+**/Dockerfile*
+docker-compose*.yml
+
+# Dependencies & build outputs
+**/node_modules/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/dist/
+**/dist-ssr/
+**/*.py[cod]
+
+# Secrets & environment files
+**/.env
+**/.env.*
+
+# Non-runtime reference & SQL setup files
+backend/sql/
+img/
+*.pgerd
+
+# Logs, OS & editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,26 @@
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+
+# Git & Docker metadata
+.git/
+.gitignore
+.dockerignore
+Dockerfile*
+
+# Secrets & environment files
+.env
+.env.*
+
+# Docs, logs & coverage
+README.md
+*.log
+npm-debug.log*
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

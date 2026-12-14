@@ -1,0 +1,37 @@
+# Git & Docker metadata
+.git/
+.gitignore
+.dockerignore
+Dockerfile*
+
+# Local virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Secrets & environment files
+.env
+.env.*
+
+# Local SQL setup scripts (not needed at runtime)
+sql/
+
+# Build, test & lint artifacts
+build/
+dist/
+wheels/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Logs, OS & editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,29 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: supplychain-backend:latest
+    container_name: supplychain-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      # Points container to PostgreSQL running on the host machine
+      DATABASE_URL: postgresql://postgres:0726@host.docker.internal:5432/supplychain
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: supplychain-frontend:latest
+    container_name: supplychain-frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+    restart: unless-stopped

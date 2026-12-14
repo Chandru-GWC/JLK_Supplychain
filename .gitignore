@@ -1,0 +1,38 @@
+# Python / Backend
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
+**/build/
+**/wheels/
+**/*.egg-info/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# Node / Frontend
+**/node_modules/
+**/dist/
+**/dist-ssr/
+**/coverage/
+*.local
+
+# Secrets & environment files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Reference design & ERD files (remove these 2 lines if you want them tracked)
+img/
+*.pgerd
+
+# Logs, OS & editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
