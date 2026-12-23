@@ -8,6 +8,29 @@
   }
 }
 
+/* Desktop density: at 100% browser zoom the app looks as it would at 75%.
+   Breakpoints ignore `zoom`, so the large ones are scaled by 0.75 to match. */
+@theme {
+  --breakpoint-lg: 48rem;
+  --breakpoint-xl: 60rem;
+  --breakpoint-2xl: 72rem;
+}
+
+@media (min-width: 48rem) {
+  :root {
+    --ui-scale: 0.75;
+  }
+}
+
+html {
+  zoom: var(--ui-scale, 1);
+}
+
+/* Viewport units are scaled by `zoom` too, so undo it to fill the window. */
+.h-screen {
+  height: calc(100vh / var(--ui-scale, 1));
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
