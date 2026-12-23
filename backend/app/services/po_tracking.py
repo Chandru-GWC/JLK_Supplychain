@@ -312,11 +312,24 @@ def get_po_tracking(
 
     # Table rows with optional status filter
     status_filter = (status or "").strip().lower()
-    rows = (
-        [r for r in scoped if r.status.lower() == status_filter]
-        if status_filter
-        else scoped
-    )
+    if status_filter == "overdue":
+        # Same definition as the Overdue KPI: any open PO past its due date
+        rows = [
+            r
+            for r in scoped
+            if r.status not in ("Delivered", "Cancelled")
+            and (
+                r.status == "Overdue"
+                or (
+                    r.expected_delivery_date is not None
+                    and date.fromisoformat(r.expected_delivery_date) < today
+                )
+            )
+        ]
+    elif status_filter:
+        rows = [r for r in scoped if r.status.lower() == status_filter]
+    else:
+        rows = scoped
 
     return PoTrackingResponse(
         period_days=days,

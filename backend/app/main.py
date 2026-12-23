@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import psycopg
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import close_pool, init_pool
@@ -34,10 +36,15 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.exception_handler(psycopg.DataError)
+    async def invalid_value(_request: Request, _exc: psycopg.DataError) -> JSONResponse:
+        """Turn values PostgreSQL cannot accept (e.g. NUL bytes) into a 400."""
+        return JSONResponse(status_code=400, content={"detail": "Invalid request value"})
 
     application.include_router(health.router, prefix="/api")
     application.include_router(overview.router, prefix="/api")

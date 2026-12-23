@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -47,18 +47,25 @@ export function OverviewPage() {
   const navigate = useNavigate();
   const { refreshToken, setIsRefreshing } = useRefreshContext();
 
+  const latestRequest = useRef(0);
+
   const loadData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setIsRefreshing(true);
     setError(null);
     try {
       const res = await fetchOverview(days);
+      if (requestId !== latestRequest.current) return;
       setData(res);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load overview');
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [days, setIsRefreshing]);
 
@@ -123,7 +130,7 @@ export function OverviewPage() {
               subtitle={`${formatNumber(data.kpis.due_this_week)} due this week`}
               icon={<Truck className="h-4 w-4" />}
               tone="blue"
-              onClick={() => navigate('/po-tracking')}
+              onClick={() => navigate(`/po-tracking?days=${days}`)}
             />
             <KpiCard
               label="Overdue"
@@ -131,7 +138,7 @@ export function OverviewPage() {
               subtitle="Past due date, not delivered"
               icon={<Clock className="h-4 w-4" />}
               tone="red"
-              onClick={() => navigate('/po-tracking?status=Overdue')}
+              onClick={() => navigate(`/po-tracking?status=Overdue&days=${days}`)}
             />
             <KpiCard
               label="Pending demand"
@@ -139,7 +146,7 @@ export function OverviewPage() {
               subtitle={`${formatNumber(data.kpis.pending_demand_lines)} lines · ${formatNumber(data.kpis.pending_demand_projects)} projects`}
               icon={<ClipboardList className="h-4 w-4" />}
               tone="amber"
-              onClick={() => navigate('/pr-to-po')}
+              onClick={() => navigate(`/pr-to-po?days=${days}`)}
             />
             <KpiCard
               label="PR to PO coverage"
@@ -150,7 +157,7 @@ export function OverviewPage() {
               rightSlot={
                 <CoverageRing percentage={data.kpis.pr_to_po_coverage_pct} />
               }
-              onClick={() => navigate('/pr-to-po')}
+              onClick={() => navigate(`/pr-to-po?days=${days}`)}
             />
           </div>
 
@@ -293,8 +300,8 @@ export function OverviewPage() {
                     {data.needs_attention.slice(0, 5).map((item) => {
                       const targetUrl =
                         item.reference_type === 'po'
-                          ? `/po-tracking?search=${encodeURIComponent(item.reference_id)}`
-                          : `/pr-to-po?search=${encodeURIComponent(item.reference_id)}`;
+                          ? `/po-tracking?search=${encodeURIComponent(item.reference_id)}&days=0`
+                          : `/pr-to-po?search=${encodeURIComponent(item.reference_id)}&days=0`;
 
                       return (
                         <li key={item.id}>
@@ -369,7 +376,7 @@ export function OverviewPage() {
                     <option value="all">All ({data.deliveries.length})</option>
                   </select>
                   <Link
-                    to="/po-tracking"
+                    to={`/po-tracking?days=${days}`}
                     className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
                   >
                     Open PO Tracking
@@ -435,7 +442,7 @@ export function OverviewPage() {
                               type="button"
                               onClick={() =>
                                 navigate(
-                                  `/email?po=${encodeURIComponent(row.po_number)}`
+                                  `/email?po=${encodeURIComponent(row.po_number)}&compose=1`
                                 )
                               }
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
@@ -464,7 +471,7 @@ export function OverviewPage() {
                   </p>
                 </div>
                 <Link
-                  to="/po-tracking"
+                  to={`/po-tracking?days=${days}`}
                   className="text-xs font-medium text-blue-600 hover:text-blue-700"
                 >
                   View all

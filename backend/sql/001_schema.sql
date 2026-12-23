@@ -1,5 +1,7 @@
 -- ============================================================================
 -- SupplyChain Hub PostgreSQL Schema (001_schema.sql)
+-- WARNING: DESTRUCTIVE. Drops every non-system schema, and every table and view
+-- in `public`, in whichever database you run it against.
 -- Completely resets custom schemas/tables in `supplychain` and creates
 -- `erp`, `scm`, and `eng` schemas aligned with the Supply Chain ERD.
 -- ============================================================================

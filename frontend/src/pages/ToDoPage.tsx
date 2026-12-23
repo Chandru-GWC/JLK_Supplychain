@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   CalendarClock,
@@ -85,7 +85,10 @@ export function ToDoPage() {
 
   const { refreshToken, setIsRefreshing } = useRefreshContext();
 
+  const latestRequest = useRef(0);
+
   const loadData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setIsRefreshing(true);
     setError(null);
@@ -96,14 +99,25 @@ export function ToDoPage() {
         type: typeFilter || undefined,
         search: searchQuery || undefined,
       });
+      if (requestId !== latestRequest.current) return;
       setData(res);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load To Do board');
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [severityFilter, typeFilter, searchQuery, setIsRefreshing]);
+
+  // Lets async actions reload with the filters current when they finish.
+  const loadDataRef = useRef(loadData);
+
+  useEffect(() => {
+    loadDataRef.current = loadData;
+  }, [loadData]);
 
   useEffect(() => {
     void loadData();
@@ -122,7 +136,6 @@ export function ToDoPage() {
     const existing = data.items.find((it) => it.id === itemId);
     if (!existing || existing.stage === targetStage) return;
 
-    const previousItems = data.items;
     setMutationError(null);
     setUpdatingId(itemId);
 
@@ -148,13 +161,24 @@ export function ToDoPage() {
             }
           : prev
       );
+      // Refresh KPIs and charts; existing data stays on screen meanwhile.
+      void loadDataRef.current();
     } catch (err) {
-      setData((prev) => (prev ? { ...prev, items: previousItems } : prev));
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === itemId ? { ...it, stage: existing.stage } : it
+              ),
+            }
+          : prev
+      );
       setMutationError(
         err instanceof Error ? err.message : 'Could not update work item stage'
       );
     } finally {
-      setUpdatingId(null);
+      setUpdatingId((prev) => (prev === itemId ? null : prev));
     }
   }
 

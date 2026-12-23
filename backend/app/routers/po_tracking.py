@@ -22,7 +22,7 @@ router = APIRouter(tags=["po-tracking"])
 
 @router.get("/po-tracking", response_model=PoTrackingResponse)
 def read_po_tracking(
-    days: int = Query(default=90, ge=0),
+    days: int = Query(default=90, ge=0, le=36500),
     supplier: str | None = Query(default=None),
     project: str | None = Query(default=None),
     status: str | None = Query(default=None),

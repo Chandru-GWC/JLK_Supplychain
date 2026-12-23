@@ -692,9 +692,17 @@ def _resolve_part_entry(
     if not matches:
         return None
     if project_id:
-        for m in matches:
-            if matches_project_filter(project_id, m["project_id"], m["project_name"], m["erp_project"]):
-                return m
+        # Never substitute another project's record for the one that was asked for
+        return next(
+            (
+                m
+                for m in matches
+                if matches_project_filter(
+                    project_id, m["project_id"], m["project_name"], m["erp_project"]
+                )
+            ),
+            None,
+        )
     return matches[0]
 
 
@@ -742,7 +750,7 @@ def list_historical_parts(
         )
 
     filtered.sort(key=lambda r: (r["project_id"], r["part_id"]))
-    safe_limit = max(1, min(int(limit), 200))
+    safe_limit = max(1, min(int(limit), 5000))
     return {"total": len(filtered), "parts": filtered[:safe_limit]}
 
 

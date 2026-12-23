@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -77,6 +77,13 @@ export function EmailPage() {
     searchParams.get('search') ?? ''
   );
 
+  // A draft is composed only when the user arrived through a "Follow up" button.
+  const composePo = useRef(
+    searchParams.get('compose') === '1' ? poParam.trim() : ''
+  );
+  const latestRequest = useRef(0);
+  const [composeError, setComposeError] = useState<string | null>(null);
+
   const [data, setData] = useState<EmailListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -92,14 +99,22 @@ export function EmailPage() {
 
   const loadEmails = useCallback(
     async (preferSelectId?: string | null) => {
+      const requestId = ++latestRequest.current;
       setLoading(true);
       setIsRefreshing(true);
       setError(null);
       try {
         let preparedId = preferSelectId ?? null;
-        if (poParam.trim() && !preferSelectId) {
-          const prepared = await preparePoEmail(poParam.trim());
-          preparedId = prepared.id;
+        if (composePo.current && composePo.current === poParam.trim()) {
+          try {
+            preparedId = (await preparePoEmail(composePo.current)).id;
+            setComposeError(null);
+          } catch (err) {
+            setComposeError(
+              err instanceof Error ? err.message : 'Failed to prepare email'
+            );
+          }
+          composePo.current = '';
         }
 
         const res = await fetchEmails({
@@ -107,6 +122,7 @@ export function EmailPage() {
           po: poParam.trim() || undefined,
           search: searchQuery.trim() || undefined,
         });
+        if (requestId !== latestRequest.current) return;
         setData(res);
 
         setSelectedId((prev) => {
@@ -119,6 +135,7 @@ export function EmailPage() {
           return res.drafts[0]?.id ?? null;
         });
       } catch (err) {
+        if (requestId !== latestRequest.current) return;
         setError(
           err instanceof Error ? err.message : 'Failed to load supplier emails'
         );
@@ -174,7 +191,11 @@ export function EmailPage() {
         subject: draftSubject,
         body: draftBody,
       });
-      setActionNotice('Draft changes saved.');
+      setActionNotice(
+        selectedDraft.status === 'approved' && updated.status !== 'approved'
+          ? 'Draft changes saved. It needs approval again.'
+          : 'Draft changes saved.'
+      );
       await loadEmails(updated.id);
     } catch (err) {
       setActionError(
@@ -198,7 +219,7 @@ export function EmailPage() {
         });
       }
       const updated = await approveEmailDraft(selectedDraft.id);
-      setActionNotice('Email draft approved and ready to send.');
+      setActionNotice('Email draft approved.');
       await loadEmails(updated.id);
     } catch (err) {
       setActionError(
@@ -210,27 +231,21 @@ export function EmailPage() {
   }
 
   async function handleSend() {
-    if (!selectedDraft) return;
+    if (!selectedDraft || isDirty) return;
     setActionBusy(true);
     setActionError(null);
     setActionNotice(null);
     try {
-      if (isDirty) {
-        await updateEmailDraft(selectedDraft.id, {
-          subject: draftSubject,
-          body: draftBody,
-        });
-      }
       const updated = await sendEmailDraft(selectedDraft.id);
       setActionNotice(
         updated.po_number
-          ? `Follow-up email sent and logged for ${updated.po_number}.`
-          : 'Email sent successfully.'
+          ? `Marked as sent and logged for ${updated.po_number}.`
+          : 'Marked as sent.'
       );
       await loadEmails(updated.id);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Failed to send email'
+        err instanceof Error ? err.message : 'Failed to mark as sent'
       );
     } finally {
       setActionBusy(false);
@@ -268,7 +283,7 @@ export function EmailPage() {
     <div>
       <PageHeader
         title="Supplier Email & Follow-ups"
-        subtitle="Review, edit, approve, and send supplier follow-up emails linked to purchase orders."
+        subtitle="Review and approve supplier follow-ups, send them from your mail client, then mark them as sent."
         accentColor="bg-orange-500"
         right={
           poParam ? (
@@ -283,6 +298,12 @@ export function EmailPage() {
           ) : undefined
         }
       />
+
+      {composeError && (
+        <div className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800">
+          {composeError}
+        </div>
+      )}
 
       {error && (
         <div className="mb-5">
@@ -311,7 +332,7 @@ export function EmailPage() {
             <KpiCard
               label="Approved"
               value={formatNumber(data.kpis.approved)}
-              subtitle="Ready to send to suppliers"
+              subtitle="Ready for you to send"
               icon={<CheckCircle2 className="h-4 w-4" />}
               tone="blue"
               onClick={() =>
@@ -323,7 +344,7 @@ export function EmailPage() {
             <KpiCard
               label="Sent"
               value={formatNumber(data.kpis.sent)}
-              subtitle="Dispatched from outbox"
+              subtitle="Marked as sent by a buyer"
               icon={<Send className="h-4 w-4" />}
               tone="emerald"
               onClick={() =>
@@ -465,7 +486,7 @@ export function EmailPage() {
                               <Link
                                 to={`/po-tracking?search=${encodeURIComponent(
                                   selectedDraft.po_number
-                                )}`}
+                                )}&days=0`}
                                 className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 hover:border-blue-300"
                               >
                                 {selectedDraft.po_number}
@@ -607,12 +628,17 @@ export function EmailPage() {
 
                           <button
                             type="button"
-                            disabled={actionBusy}
+                            disabled={
+                              actionBusy ||
+                              isDirty ||
+                              selectedDraft.status !== 'approved'
+                            }
+                            title="This app does not deliver email. Send it from your mail client, then record it here."
                             onClick={() => void handleSend()}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-blue-700 disabled:opacity-50"
                           >
                             <Send className="h-3.5 w-3.5" />
-                            Send Follow-up Email
+                            Mark as Sent
                           </button>
                         </div>
                       )}

@@ -21,7 +21,7 @@ router = APIRouter(tags=["consolidation"])
 
 @router.get("/consolidation", response_model=ConsolidationResponse)
 def read_consolidation(
-    days: int = Query(default=365, ge=0),
+    days: int = Query(default=365, ge=0, le=36500),
     project: str | None = Query(default=None),
     status: str | None = Query(default=None),
     search: str | None = Query(default=None),
@@ -46,7 +46,7 @@ def read_similar_parts_catalog(
     search: str | None = Query(default=None),
 ) -> SimilarPartsListResponse:
     """Return deduplicated parts across BOM, PR, and PO tables across all projects."""
-    result = list_historical_parts(project_id=project, search=search, limit=500)
+    result = list_historical_parts(project_id=project, search=search, limit=5000)
     allowed_sources = {"eng.bom_lines", "erp.scm_pr_items", "erp.scm_po_items"}
     parts = [
         HistoricalPartOption(**item)

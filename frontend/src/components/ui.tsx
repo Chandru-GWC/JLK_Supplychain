@@ -17,9 +17,25 @@ export function formatNumber(val: number | null | undefined, decimals = 0): stri
   }).format(val);
 }
 
+export function parsePeriodDays(
+  value: string | null,
+  fallback: PeriodDays
+): PeriodDays {
+  const match = ([30, 90, 365, 0] as const).find((d) => String(d) === value);
+  return match ?? fallback;
+}
+
+// 'YYYY-MM-DD' alone is parsed as UTC by Date, so build it as a local date.
+function parseDate(dateStr: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  return m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : new Date(dateStr);
+}
+
 export function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '—';
-  const d = new Date(dateStr);
+  const d = parseDate(dateStr);
   if (Number.isNaN(d.getTime())) return dateStr;
   return d.toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -30,7 +46,7 @@ export function formatDate(dateStr: string | null | undefined): string {
 
 export function formatDateTime(dateStr: string | null | undefined): string {
   if (!dateStr) return '—';
-  const d = new Date(dateStr);
+  const d = parseDate(dateStr);
   if (Number.isNaN(d.getTime())) return dateStr;
   return d.toLocaleString('en-GB', {
     day: '2-digit',

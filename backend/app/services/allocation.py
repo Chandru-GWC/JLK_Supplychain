@@ -67,25 +67,19 @@ def allocate_pr_lines(
     days: int = 30,
 ) -> tuple[list[AllocatedPrLine], dict[str, int]]:
     """
-    Run the non-double-counting waterfall allocator across PR lines in the given window.
+    Run the non-double-counting waterfall allocator across all PR lines.
+
+    Every line competes for the same stock and PO quantity; `days` only limits
+    which lines are returned, so a line's coverage does not depend on the window.
 
     Returns:
       - list of AllocatedPrLine in deterministic priority order
       - dict mapping project_id -> open/total work order count
     """
     with conn.cursor() as cur:
-        # 1. Fetch PR lines in period
-        date_filter_sql = ""
-        params: list[Any] = []
-        if days > 0:
-            date_filter_sql = (
-                "WHERE COALESCE(pr.transaction_date, pr.created_at::date) "
-                ">= CURRENT_DATE - make_interval(days => %s)"
-            )
-            params.append(days)
-
+        # 1. Fetch all PR lines, flagging those inside the requested period
         cur.execute(
-            f"""
+            """
             SELECT
                 pri.id AS pr_item_id,
                 pri.pr_id,
@@ -102,16 +96,20 @@ def allocate_pr_lines(
                 pri.item_key,
                 pri.quantity_requested,
                 pri.quantity_ordered,
-                pri.status AS pr_item_status
+                pri.status AS pr_item_status,
+                (
+                    %(days)s = 0
+                    OR COALESCE(pr.transaction_date, pr.created_at::date)
+                        >= CURRENT_DATE - make_interval(days => %(days)s)
+                ) AS in_window
             FROM erp.scm_pr_items pri
             JOIN erp.scm_purchase_requisitions pr ON pr.id = pri.pr_id
             LEFT JOIN erp.scm_projects p
                 ON p.erp_name = COALESCE(NULLIF(btrim(pri.erp_project), ''), pr.project_name)
             LEFT JOIN scm.project_priorities pp
                 ON pp.project = COALESCE(NULLIF(btrim(pri.erp_project), ''), pr.project_name)
-            {date_filter_sql}
             """,
-            params,
+            {"days": days},
         )
         raw_pr_lines = cur.fetchall()
 
@@ -157,7 +155,7 @@ def allocate_pr_lines(
         )
         wo_count_rows = cur.fetchall()
 
-        # 5. Fetch PO items (non-cancelled)
+        # 5. Fetch PO items that were actually ordered (not draft or cancelled)
         cur.execute(
             """
             SELECT
@@ -172,7 +170,7 @@ def allocate_pr_lines(
                 upper(btrim(po.status)) AS po_status
             FROM erp.scm_po_items poi
             JOIN erp.scm_purchase_orders po ON po.po_number = poi.po_number
-            WHERE upper(btrim(po.status)) NOT IN ('CANCELLED', 'CANCELED')
+            WHERE upper(btrim(po.status)) NOT IN ('CANCELLED', 'CANCELED', 'DRAFT')
             ORDER BY po.order_date ASC, poi.po_number ASC, poi.idx ASC
             """
         )
@@ -276,7 +274,7 @@ def allocate_pr_lines(
 
         # Step 1b: Project/PR-specific open PO qty
         item_po_entries = po_entries_by_item.get(ikey, [])
-        if need > 0:
+        if need > 0 and not is_completed:
             # First exact material_request match
             for entry in item_po_entries:
                 if need <= 0:
@@ -287,7 +285,7 @@ def allocate_pr_lines(
                     po_alloc += take
                     need -= take
 
-        if need > 0:
+        if need > 0 and not is_completed:
             # Next project-level open POs not tied to a different PR
             for entry in item_po_entries:
                 if need <= 0:
@@ -302,12 +300,10 @@ def allocate_pr_lines(
                     po_alloc += take
                     need -= take
 
-        # Completed PR lines without linked POs shouldn't drain active warehouse pools
+        # Completed PR lines are already satisfied and must not drain active pools
         if is_completed and need > 0:
-            qty_ordered = to_float(row["quantity_ordered"])
-            take = min(need, max(qty_ordered - po_alloc, need))
-            po_alloc += take
-            need -= take
+            po_alloc += need
+            need = 0.0
 
         # Step 1c: Project WO WIP qty (drawn from shared WIP pool so WIP is never double-counted)
         if need > 0:
@@ -360,6 +356,9 @@ def allocate_pr_lines(
         )
         status = compute_status(required, available, shortage)
         part_id = (row["part_number"] or ikey).strip()
+
+        if not row["in_window"]:
+            continue
 
         allocated.append(
             AllocatedPrLine(

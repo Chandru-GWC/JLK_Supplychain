@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -32,6 +32,7 @@ import {
   StatusBadge,
   formatDate,
   formatNumber,
+  parsePeriodDays,
 } from '../components/ui';
 import { useRefreshContext } from '../context/RefreshContext';
 import type {
@@ -49,7 +50,9 @@ const STATUS_COLORS: Record<MaterialAvailabilityStatus, string> = {
 
 export function PrToPoPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [days, setDays] = useState<PeriodDays>(30);
+  const [days, setDays] = useState<PeriodDays>(() =>
+    parsePeriodDays(searchParams.get('days'), 30)
+  );
   const [view, setView] = useState<PrToPoView>('by_project_part');
   const [projectFilter, setProjectFilter] = useState<string>(
     searchParams.get('project') ?? ''
@@ -67,7 +70,10 @@ export function PrToPoPage() {
 
   const { refreshToken, setIsRefreshing } = useRefreshContext();
 
+  const latestRequest = useRef(0);
+
   const loadData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setIsRefreshing(true);
     setError(null);
@@ -79,14 +85,18 @@ export function PrToPoPage() {
         status: statusFilter || undefined,
         search: searchQuery || undefined,
       });
+      if (requestId !== latestRequest.current) return;
       setData(res);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(
         err instanceof Error ? err.message : 'Failed to load PR to PO check'
       );
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [days, view, projectFilter, statusFilter, searchQuery, setIsRefreshing]);
 
@@ -96,11 +106,12 @@ export function PrToPoPage() {
 
   useEffect(() => {
     const next = new URLSearchParams();
+    if (days !== 30) next.set('days', String(days));
     if (projectFilter) next.set('project', projectFilter);
     if (statusFilter) next.set('status', statusFilter);
     if (searchQuery) next.set('search', searchQuery);
     setSearchParams(next, { replace: true });
-  }, [projectFilter, statusFilter, searchQuery, setSearchParams]);
+  }, [days, projectFilter, statusFilter, searchQuery, setSearchParams]);
 
   return (
     <div>

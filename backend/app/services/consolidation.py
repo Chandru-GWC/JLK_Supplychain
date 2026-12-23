@@ -69,6 +69,13 @@ def _classify_line(
     return "Pending", 0
 
 
+def _is_past_due(line: ConsolidationPoLineRow) -> bool:
+    """An open line past its due date, including a partial receipt."""
+    return line.outcome == "Overdue" or (
+        line.outcome == "Partially Delivered" and line.delay_days > 0
+    )
+
+
 def get_consolidation(
     conn: psycopg.Connection,
     days: int = 365,
@@ -187,7 +194,7 @@ def get_consolidation(
     total_ordered = round(sum(ln.ordered_qty for ln in scoped_lines), 2)
     total_delivered = round(sum(ln.delivered_qty for ln in scoped_lines), 2)
     total_pending = round(sum(ln.pending_qty for ln in scoped_lines), 2)
-    total_overdue_count = sum(1 for ln in scoped_lines if ln.outcome == "Overdue")
+    total_overdue_count = sum(1 for ln in scoped_lines if _is_past_due(ln))
 
     on_time_count = sum(1 for ln in scoped_lines if ln.outcome == "Delivered On Time")
     late_delivered_count = sum(
@@ -241,9 +248,9 @@ def get_consolidation(
 
         if ln.outcome == "Delivered On Time":
             b["on_time"] += 1
-        elif ln.outcome in ("Delivered Late", "Overdue"):
+        elif ln.outcome == "Delivered Late" or _is_past_due(ln):
             b["late_or_overdue"] += 1
-            if ln.outcome == "Overdue":
+            if _is_past_due(ln):
                 b["overdue_pos"].add(ln.po_number)
         else:
             b["pending_or_partial"] += 1
@@ -308,6 +315,9 @@ def get_consolidation(
         if status_filter
         else scoped_lines
     )
+    if status_filter:
+        matching = {ln.project_id for ln in by_product_po}
+        by_project = [row for row in by_project if row.project_id in matching]
 
     return ConsolidationResponse(
         period_days=days,

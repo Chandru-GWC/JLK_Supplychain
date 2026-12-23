@@ -13,7 +13,7 @@ router = APIRouter(tags=["pr-to-po"])
 
 @router.get("/pr-to-po", response_model=PrToPoResponse)
 def read_pr_to_po(
-    days: int = Query(default=30, ge=0),
+    days: int = Query(default=30, ge=0, le=36500),
     view: PrToPoView = Query(default="by_project_part"),
     project: str | None = Query(default=None),
     status: str | None = Query(default=None),

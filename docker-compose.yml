@@ -9,7 +9,7 @@ services:
       - ./backend/.env
     environment:
       # Points container to PostgreSQL running on the host machine
-      DATABASE_URL: postgresql://postgres:0726@host.docker.internal:5432/supplychain
+      DATABASE_URL: ${DOCKER_DATABASE_URL:?Set DOCKER_DATABASE_URL in .env, see .env.example}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

@@ -16,7 +16,7 @@ from app.models import (
     EmailListResponse,
     PoFollowupEntry,
 )
-from app.services.common import iso_date, iso_datetime, to_float
+from app.services.common import iso_date, iso_datetime, normalize_po_status, to_float
 
 _PO_IN_TEXT_RE = re.compile(r"\b(PO-\d{2}-\d+)\b", re.IGNORECASE)
 _ALLOWED_STATUSES: set[str] = {"pending_review", "approved", "sent", "rejected"}
@@ -103,6 +103,18 @@ def _fetch_draft_by_id(
             (draft_uuid,),
         )
         return cur.fetchone()
+
+
+def _require_draft_state(
+    conn: psycopg.Connection,
+    draft_uuid: uuid.UUID,
+    message: str,
+) -> None:
+    """Explain why a guarded update matched no row (no-op if the draft is missing)."""
+    existing = _fetch_draft_by_id(conn, draft_uuid)
+    if existing is not None:
+        current = _normalize_status(existing.get("status")).replace("_", " ")
+        raise ValueError(f"{message} This draft is {current}.")
 
 
 def list_emails(
@@ -220,25 +232,7 @@ def prepare_po_email(conn: psycopg.Connection, po_number: str) -> EmailDraftItem
         today_row = cur.fetchone()
         today: date = today_row["today"] if today_row else date.today()
 
-        # 1. Check for an existing unsent (pending_review/approved) draft for this PO first
-        cur.execute(
-            """
-            SELECT
-                id, kind, dedupe_key, projects, supplier, subject, body,
-                status, version, created_at, updated_at, approved_at, sent_at, reject_reason
-            FROM scm.drafts
-            WHERE (dedupe_key LIKE %s OR subject ILIKE %s)
-              AND status IN ('pending_review', 'approved')
-            ORDER BY updated_at DESC
-            LIMIT 1
-            """,
-            (f"fu:{po_clean}:%", f"%{po_clean}%"),
-        )
-        existing = cur.fetchone()
-        if existing is not None:
-            return _row_to_item(existing, po_email_map)
-
-        # 2. Fetch PO details and line items to compose a fresh supplier follow-up email
+        # 1. Fetch the PO; only an exact PO number is accepted
         cur.execute(
             """
             SELECT
@@ -282,6 +276,43 @@ def prepare_po_email(conn: psycopg.Connection, po_number: str) -> EmailDraftItem
         lines = cur.fetchall()
 
         canonical_po = po["po_number"]
+        ordered_total = sum(to_float(ln["qty"]) for ln in lines)
+        received_total = sum(to_float(ln["received_qty"]) for ln in lines)
+        po_status = normalize_po_status(
+            po["status"],
+            po["expected_delivery_date"],
+            po["actual_delivery_date"],
+            ordered_total,
+            received_total,
+            today,
+        )
+        if po_status in ("Cancelled", "Delivered"):
+            raise ValueError(
+                f"{canonical_po} is {po_status.lower()}, so there is nothing to follow up."
+            )
+
+        # 2. Reuse an unsent draft for this PO. The lock stops concurrent
+        #    requests from each creating one; it is released at commit.
+        cur.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))",
+            (f"po-followup:{canonical_po}",),
+        )
+        cur.execute(
+            """
+            SELECT
+                id, kind, dedupe_key, projects, supplier, subject, body,
+                status, version, created_at, updated_at, approved_at, sent_at, reject_reason
+            FROM scm.drafts
+            WHERE status IN ('pending_review', 'approved')
+            ORDER BY updated_at DESC
+            """
+        )
+        for row in cur.fetchall():
+            po_num = _extract_po_number(row["dedupe_key"], row["subject"], row["body"])
+            if po_num == canonical_po.upper():
+                conn.commit()
+                return _row_to_item(row, po_email_map)
+
         exp_d: date | None = po["expected_delivery_date"]
         days_late = (today - exp_d).days if (exp_d and exp_d < today and po["status"] != "DELIVERED") else 0
 
@@ -393,22 +424,33 @@ def update_email_draft(
         cur.execute(
             """
             UPDATE scm.drafts
-            SET subject = %s,
-                body = %s,
+            SET subject = %(subject)s,
+                body = %(body)s,
+                status = CASE
+                    WHEN subject = %(subject)s AND body = %(body)s THEN status
+                    ELSE 'pending_review'
+                END,
+                approved_at = CASE
+                    WHEN subject = %(subject)s AND body = %(body)s THEN approved_at
+                END,
+                approved_version = CASE
+                    WHEN subject = %(subject)s AND body = %(body)s THEN approved_version
+                END,
                 version = version + 1,
                 updated_at = now(),
                 updated_by = 'buyer'
-            WHERE id = %s
+            WHERE id = %(id)s AND status IN ('pending_review', 'approved')
             RETURNING
                 id, kind, dedupe_key, projects, supplier, subject, body,
                 status, version, created_at, updated_at, approved_at, sent_at, reject_reason
             """,
-            (subject.strip(), body.strip(), draft_uuid),
+            {"subject": subject.strip(), "body": body.strip(), "id": draft_uuid},
         )
         row = cur.fetchone()
         conn.commit()
 
     if row is None:
+        _require_draft_state(conn, draft_uuid, "Sent or rejected drafts cannot be edited.")
         return None
     return _row_to_item(row, _fetch_po_email_map(conn))
 
@@ -429,7 +471,7 @@ def approve_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftIt
                 approved_version = version,
                 updated_at = now(),
                 updated_by = 'buyer'
-            WHERE id = %s
+            WHERE id = %s AND status = 'pending_review'
             RETURNING
                 id, kind, dedupe_key, projects, supplier, subject, body,
                 status, version, created_at, updated_at, approved_at, sent_at, reject_reason
@@ -440,12 +482,17 @@ def approve_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftIt
         conn.commit()
 
     if row is None:
+        _require_draft_state(conn, draft_uuid, "Only drafts pending review can be approved.")
         return None
     return _row_to_item(row, _fetch_po_email_map(conn))
 
 
 def send_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftItem | None:
-    """Mark an email draft as sent and log a PO follow-up record if linked to a PO."""
+    """
+    Record an approved draft as sent and log a PO follow-up if linked to a PO.
+
+    No mail is delivered here; the buyer sends the message from their own client.
+    """
     try:
         draft_uuid = uuid.UUID(draft_id)
     except ValueError as exc:
@@ -468,14 +515,12 @@ def send_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftItem 
             """
             UPDATE scm.drafts
             SET status = 'sent',
-                approved_at = COALESCE(approved_at, now()),
-                approved_version = COALESCE(approved_version, version),
                 sent_at = now(),
-                delivery_mode = 'outbox',
+                delivery_mode = 'manual',
                 internet_message_id = %s,
                 updated_at = now(),
                 updated_by = 'buyer'
-            WHERE id = %s
+            WHERE id = %s AND status = 'approved'
             RETURNING
                 id, kind, dedupe_key, projects, supplier, subject, body,
                 status, version, created_at, updated_at, approved_at, sent_at, reject_reason
@@ -483,6 +528,9 @@ def send_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftItem 
             (msg_id, draft_uuid),
         )
         updated = cur.fetchone()
+        if updated is None:
+            _require_draft_state(conn, draft_uuid, "Only approved drafts can be marked as sent.")
+            return None
 
         if po_number:
             cur.execute(
@@ -495,7 +543,10 @@ def send_email_draft(conn: psycopg.Connection, draft_id: str) -> EmailDraftItem 
             )
             po = cur.fetchone()
             if po is not None:
-                vendor_email = po["vendor_email"] or "supplier@supplychain.local"
+                vendor_email = (po["vendor_email"] or "").strip()
+                if not vendor_email:
+                    # Raising rolls back the status change above.
+                    raise ValueError(f"{po['po_number']} has no supplier email address.")
                 cur.execute(
                     """
                     INSERT INTO scm.followups (
@@ -558,7 +609,7 @@ def reject_email_draft(
                 reject_reason = %s,
                 updated_at = now(),
                 updated_by = 'buyer'
-            WHERE id = %s
+            WHERE id = %s AND status IN ('pending_review', 'approved')
             RETURNING
                 id, kind, dedupe_key, projects, supplier, subject, body,
                 status, version, created_at, updated_at, approved_at, sent_at, reject_reason
@@ -569,5 +620,6 @@ def reject_email_draft(
         conn.commit()
 
     if row is None:
+        _require_draft_state(conn, draft_uuid, "Sent or rejected drafts cannot be rejected.")
         return None
     return _row_to_item(row, _fetch_po_email_map(conn))

@@ -112,7 +112,12 @@ export function Layout({ children }: { children: ReactNode }) {
     const q = quickSearch.trim();
     setSearchModalOpen(false);
     if (q) {
-      navigate(`${targetPath}?search=${encodeURIComponent(q)}`);
+      // Search all time on the period-filtered views so older records are found.
+      const period =
+        targetPath === '/po-tracking' || targetPath === '/pr-to-po'
+          ? '&days=0'
+          : '';
+      navigate(`${targetPath}?search=${encodeURIComponent(q)}${period}`);
     } else {
       navigate(targetPath);
     }

@@ -105,7 +105,10 @@ def get_todo(
         drafts_to_approve = int((cur.fetchone() or {}).get("cnt", 0))
 
         # 90-day PO filter: PO-backed items must satisfy order_date >= CURRENT_DATE - days
-        where_clauses: list[str] = []
+        # Resolved and dismissed items are hidden, except finished ones in Done
+        where_clauses: list[str] = [
+            "(wi.status = 'open' OR (wi.stage = 'done' AND wi.status <> 'dismissed'))"
+        ]
         params: list[Any] = []
         if days > 0:
             where_clauses.append(

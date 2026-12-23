@@ -173,7 +173,10 @@ export function ConsolidationPage() {
 
   const { refreshToken, setIsRefreshing } = useRefreshContext();
 
+  const latestRequest = useRef(0);
+
   const loadData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setIsRefreshing(true);
     setError(null);
@@ -184,16 +187,20 @@ export function ConsolidationPage() {
         status: statusFilter || undefined,
         search: searchQuery || undefined,
       });
+      if (requestId !== latestRequest.current) return;
       setData(res);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(
         err instanceof Error
           ? err.message
           : 'Failed to load Consolidation analytics'
       );
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [days, projectFilter, statusFilter, searchQuery, setIsRefreshing]);
 

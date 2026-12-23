@@ -13,7 +13,7 @@ router = APIRouter(tags=["todo"])
 
 @router.get("/todo", response_model=TodoResponse)
 def read_todo(
-    days: int = Query(default=90, ge=0),
+    days: int = Query(default=90, ge=0, le=36500),
     severity: str | None = Query(default=None),
     type: str | None = Query(default=None),
     search: str | None = Query(default=None),

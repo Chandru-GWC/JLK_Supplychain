@@ -253,10 +253,12 @@ def get_pr_to_po(
         if vals["shortage_qty"] > 0 or len(proj_shortage) <= 7
     ]
 
-    rows = _build_rows(scoped_lines, view, wo_counts)
+    # Filter lines before grouping so the table matches the line-based KPI cards
+    table_lines = scoped_lines
     if status:
         status_norm = status.strip().lower()
-        rows = [r for r in rows if r.status.lower() == status_norm]
+        table_lines = [ln for ln in scoped_lines if ln.status.lower() == status_norm]
+    rows = _build_rows(table_lines, view, wo_counts)
 
     return PrToPoResponse(
         period_days=days,

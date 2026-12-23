@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 TodoStage = Literal["todo", "in_progress", "waiting_for_supplier", "done"]
 TodoSeverity = Literal["critical", "high", "medium", "low"]
@@ -342,7 +342,9 @@ class PoDetailResponse(BaseModel):
 
 
 class CreateFollowupRequest(BaseModel):
-    note: str = Field(min_length=1, max_length=2000)
+    note: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
+    ]
     channel: Literal["email", "phone", "portal"] = "email"
 
 

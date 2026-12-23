@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CalendarClock,
@@ -38,6 +38,7 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
+  parsePeriodDays,
 } from '../components/ui';
 import { useRefreshContext } from '../context/RefreshContext';
 import type {
@@ -261,7 +262,9 @@ function buildVendorTimelineSteps(detail: PoDetailResponse): {
 export function PoTrackingPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [days, setDays] = useState<PeriodDays>(90);
+  const [days, setDays] = useState<PeriodDays>(() =>
+    parsePeriodDays(searchParams.get('days'), 90)
+  );
   const [supplierFilter, setSupplierFilter] = useState<string>(
     searchParams.get('supplier') ?? ''
   );
@@ -287,10 +290,18 @@ export function PoTrackingPage() {
   const [followupNote, setFollowupNote] = useState('');
   const [followupChannel, setFollowupChannel] = useState<'email' | 'phone' | 'portal'>('email');
   const [submittingFollowup, setSubmittingFollowup] = useState(false);
+  const [followupError, setFollowupError] = useState<string | null>(null);
+  // Which PO the drawer shows, and counters used to ignore stale responses.
+  const drawerPo = useRef<string | null>(null);
+  const drawerSession = useRef(0);
+  const detailRequest = useRef(0);
 
   const { refreshToken, setIsRefreshing } = useRefreshContext();
 
+  const latestRequest = useRef(0);
+
   const loadData = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setIsRefreshing(true);
     setError(null);
@@ -302,16 +313,27 @@ export function PoTrackingPage() {
         status: statusFilter || undefined,
         search: searchQuery || undefined,
       });
+      if (requestId !== latestRequest.current) return;
       setData(res);
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       setError(
         err instanceof Error ? err.message : 'Failed to load PO Tracking'
       );
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [days, supplierFilter, projectFilter, statusFilter, searchQuery, setIsRefreshing]);
+
+  // Lets async actions reload with the filters current when they finish.
+  const loadDataRef = useRef(loadData);
+
+  useEffect(() => {
+    loadDataRef.current = loadData;
+  }, [loadData]);
 
   useEffect(() => {
     void loadData();
@@ -319,56 +341,83 @@ export function PoTrackingPage() {
 
   useEffect(() => {
     const next = new URLSearchParams();
+    if (days !== 90) next.set('days', String(days));
     if (supplierFilter) next.set('supplier', supplierFilter);
     if (projectFilter) next.set('project', projectFilter);
     if (statusFilter) next.set('status', statusFilter);
     if (searchQuery) next.set('search', searchQuery);
     setSearchParams(next, { replace: true });
-  }, [supplierFilter, projectFilter, statusFilter, searchQuery, setSearchParams]);
+  }, [days, supplierFilter, projectFilter, statusFilter, searchQuery, setSearchParams]);
+
+  function resetFollowupForm() {
+    drawerSession.current += 1;
+    setFollowupNote('');
+    setFollowupChannel('email');
+    setFollowupError(null);
+    setSubmittingFollowup(false);
+  }
+
+  function closeDrawer() {
+    drawerPo.current = null;
+    detailRequest.current += 1;
+    resetFollowupForm();
+    setSelectedPo(null);
+  }
 
   async function openDrawer(poNumber: string) {
+    if (drawerPo.current !== poNumber) resetFollowupForm();
+    drawerPo.current = poNumber;
+    const requestId = ++detailRequest.current;
     setSelectedPo(poNumber);
     setDetail(null);
     setDetailError(null);
     setDetailLoading(true);
     try {
       const res = await fetchPoDetail(poNumber);
+      if (requestId !== detailRequest.current) return;
       setDetail(res);
     } catch (err) {
+      if (requestId !== detailRequest.current) return;
       setDetailError(
         err instanceof Error ? err.message : 'Failed to load PO details'
       );
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequest.current) setDetailLoading(false);
     }
   }
 
   async function handleFollowupSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedPo || !followupNote.trim()) return;
+    const poNumber = selectedPo;
+    const session = drawerSession.current;
     setSubmittingFollowup(true);
-    setDetailError(null);
+    setFollowupError(null);
     try {
-      const created = await createPoFollowup(selectedPo, {
+      const created = await createPoFollowup(poNumber, {
         note: followupNote.trim(),
         channel: followupChannel,
       });
-      setFollowupNote('');
+      if (session === drawerSession.current) setFollowupNote('');
       setDetail((prev) =>
-        prev
+        prev && prev.po_number === poNumber
           ? {
               ...prev,
-              followups: [created, ...prev.followups],
+              followups: [
+                created,
+                ...prev.followups.filter((fu) => fu.id !== created.id),
+              ],
             }
           : prev
       );
-      void loadData();
+      void loadDataRef.current();
     } catch (err) {
-      setDetailError(
+      if (session !== drawerSession.current) return;
+      setFollowupError(
         err instanceof Error ? err.message : 'Failed to log follow-up'
       );
     } finally {
-      setSubmittingFollowup(false);
+      if (session === drawerSession.current) setSubmittingFollowup(false);
     }
   }
 
@@ -807,7 +856,7 @@ export function PoTrackingPage() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 navigate(
-                                  `/email?po=${encodeURIComponent(row.po_number)}`
+                                  `/email?po=${encodeURIComponent(row.po_number)}&compose=1`
                                 );
                               }}
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:text-blue-600"
@@ -850,8 +899,8 @@ export function PoTrackingPage() {
                   type="button"
                   onClick={() => {
                     const target = selectedPo;
-                    setSelectedPo(null);
-                    navigate(`/email?po=${encodeURIComponent(target)}`);
+                    closeDrawer();
+                    navigate(`/email?po=${encodeURIComponent(target)}&compose=1`);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
                 >
@@ -860,7 +909,7 @@ export function PoTrackingPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedPo(null)}
+                  onClick={closeDrawer}
                   aria-label="Close drawer"
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
@@ -1133,6 +1182,11 @@ export function PoTrackingPage() {
                         Send
                       </button>
                     </div>
+                    {followupError && (
+                      <p role="alert" className="mt-2 text-xs text-rose-700">
+                        {followupError}
+                      </p>
+                    )}
                   </form>
 
                   {/* Follow-up History */}

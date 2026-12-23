@@ -38,8 +38,11 @@ def read_emails(
 @router.post("/prepare", response_model=EmailDraftItem)
 def prepare_email_for_po(payload: PreparePoEmailRequest) -> EmailDraftItem:
     """Open or compose a supplier follow-up email draft for a given PO."""
-    with get_conn() as conn:
-        item = prepare_po_email(conn, payload.po_number)
+    try:
+        with get_conn() as conn:
+            item = prepare_po_email(conn, payload.po_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if item is None:
         raise HTTPException(
             status_code=404,

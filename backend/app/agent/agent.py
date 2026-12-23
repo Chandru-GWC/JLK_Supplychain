@@ -127,6 +127,18 @@ def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
     return "Tool executed."
 
 
+def _is_requested_part(
+    state: AgentState,
+    part_id: Any,
+    project_id: Any,
+) -> bool:
+    """True when a part/project pair is the one the user asked to analyze."""
+    return (
+        str(part_id or "").strip().upper() == state["part_id"].strip().upper()
+        and str(project_id or "").strip().upper() == state["project_id"].strip().upper()
+    )
+
+
 def _agent_node(state: AgentState) -> dict[str, Any]:
     if state["step"] >= state["max_steps"]:
         return {
@@ -224,13 +236,22 @@ def _tool_node(state: AgentState) -> dict[str, Any]:
     candidates_result = state.get("candidates_result")
     comparisons = dict(state.get("comparisons") or {})
 
+    # The model may look up other parts; only results about the requested one count
     if tool_name == "get_part_specifications" and result.get("found"):
-        req_pid = (result.get("part_id") or "").upper()
-        if req_pid == state["part_id"].strip().upper() or target_spec is None:
+        if _is_requested_part(state, result.get("part_id"), result.get("project_id")):
             target_spec = result
     elif tool_name == "find_candidate_historical_parts" and result.get("found_target"):
-        candidates_result = result
-    elif tool_name == "compare_part_specs" and result.get("found"):
+        if _is_requested_part(
+            state, args.get("target_part_id"), args.get("target_project_id")
+        ):
+            candidates_result = result
+    elif (
+        tool_name == "compare_part_specs"
+        and result.get("found")
+        and _is_requested_part(
+            state, args.get("source_part_id"), args.get("source_project_id")
+        )
+    ):
         comp_key = f"{result.get('candidate_project_id')}::{result.get('candidate_part_id')}"
         comparisons[comp_key] = result
 
@@ -315,6 +336,11 @@ def _format_comparison_reason(comp: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
+def _text_or_empty(value: Any) -> str:
+    """Model output is untrusted: anything that is not a string is ignored."""
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _match_from_comparison(
     comp: dict[str, Any],
     ai_recommendation: str | None = None,
@@ -343,8 +369,8 @@ def _match_from_comparison(
         "match_type": match_type,
         "similarity_score": score,
         "attribute_comparison": comp.get("attribute_comparison") or [],
-        "ai_recommendation": (ai_recommendation or "").strip() or default_rec,
-        "reason": (ai_reason or "").strip() or default_reason,
+        "ai_recommendation": _text_or_empty(ai_recommendation) or default_rec,
+        "reason": _text_or_empty(ai_reason) or default_reason,
     }
 
 
@@ -480,7 +506,9 @@ def _ensure_grounded_result(state: AgentState) -> dict[str, Any]:
                 )
                 if comp.get("found"):
                     comparisons[f"{comp['candidate_project_id']}::{comp['candidate_part_id']}"] = comp
-            if comp and comp.get("found"):
+            if comp and comp.get("found") and not _is_requested_part(
+                state, comp.get("candidate_part_id"), comp.get("candidate_project_id")
+            ):
                 seen_keys.add(f"{comp['candidate_project_id']}::{comp['candidate_part_id']}")
                 grounded_matches.append(
                     _match_from_comparison(
